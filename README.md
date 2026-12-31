@@ -20,7 +20,7 @@ Run `loader.lua` in Matcha, or run a script from `scripts/` directly. The loader
 
 Draws one green arrow for the best move on your turn. There are no keybinds, no menu and no auto-move.
 
-Start the script before the match. If Matcha can't read which pieces are hidden, a script started in the middle of a match may not know which pieces were already captured, and it then waits for the next match instead of guessing.
+Start the script before the match. If Matcha can't read which pieces are hidden, a script started in the middle of a match can't know which pieces were already captured, so it waits for the next match instead of guessing.
 
 The game does not rename a promoted pawn, so a promoted piece is assumed to be a queen.
 
@@ -32,6 +32,6 @@ Measured on PlaceVersion 721 (2026-12-31), under `PlayerGui.ForkStudy.Backdrop.S
 
 - `Board` holds tiles named `a1` to `h8` and piece images named `<home square>_<color><piece>`, for example `c7_bp`. A hidden tutorial set uses the same naming and comes first.
 - `Heading` holds text labels with `Your move` or `Their move`.
-- `Match.w.Captured` and `Match.b.Captured` hold one child per captured piece, for example `bp`.
+- `Match.w.Captured.Advantage` and `Match.b.Captured.Advantage` show the material lead, for example `+4`. The icons next to them are reused between matches and are not reliable.
 
 Positions are sent to `rochess-gateway.vercel.app` for analysis.

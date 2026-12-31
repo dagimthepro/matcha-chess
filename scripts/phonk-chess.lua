@@ -162,27 +162,26 @@ local function readPieces(geometry)
     return result
 end
 
--- The tray lists every captured piece by code, for example two children named "bp".
-local function readTray()
-    if not cache.match then return nil end
-    local counts = {}
-    for _, side in ipairs({"w", "b"}) do
-        local panel = cache.match:FindFirstChild(side)
+-- White's material lead from the "+4" label next to the captured pieces, or nil when it shows nothing
+local function readLead()
+    for side, sign in pairs({w = 1, b = -1}) do
+        local panel = cache.match and cache.match:FindFirstChild(side)
         local captured = panel and panel:FindFirstChild("Captured")
-        if not captured then return nil end
-        for _, object in ipairs(captured:GetChildren()) do
-            local name = tostring(object.Name)
-            if string.match(name, "^[wb][prnbqk]$") then counts[name] = (counts[name] or 0) + 1 end
+        local label = captured and captured:FindFirstChild("Advantage")
+        if label then
+            local ok, text = pcall(function() return label.Text end)
+            local value = ok and type(text) == "string" and string.match(text, "^%+(%d+)$")
+            if value then return tonumber(value) * sign end
         end
     end
-    return counts
+    return nil
 end
 
 ---------------------------------------------------------------- tracking
 
 local track
 local function resetTracking()
-    track = {squares = nil, dead = {}, left = {}, promoted = {}, ep = nil}
+    track = {squares = nil, dead = {}, off = {}, left = {}, promoted = {}, ep = nil}
 end
 resetTracking()
 
@@ -198,82 +197,76 @@ local function sameMap(a, b)
     return true
 end
 
--- Works out which pieces were captured when Visible cannot be read. Returns nil while undecided.
-local function findDead(raw)
-    local dead, previous = {}, track.squares
-    for name in pairs(track.dead) do dead[name] = true end
-    local need, deadCount = readTray(), {}
-    for name in pairs(dead) do
-        local code = currentCode(name)
-        deadCount[code] = (deadCount[code] or 0) + 1
-    end
-    local function kill(name)
-        if dead[name] then return end
-        dead[name] = true
-        local code = currentCode(name)
-        deadCount[code] = (deadCount[code] or 0) + 1
-    end
-    local function wanted(name)
-        local code = currentCode(name)
-        return need ~= nil and (need[code] or 0) > (deadCount[code] or 0)
-    end
+local PIECE_VALUES = {p = 1, n = 3, b = 3, r = 5, q = 9, k = 0}
 
-    local groups = {}
+-- Used when Visible cannot be read: a captured piece keeps its last position, so it either shares a
+-- square with the piece that took it or lies between tiles. Returns the living pieces and the dead set.
+local function findLiving(raw, lastMover, stableScans)
+    local previous, dead, groups = track.squares, {}, {}
+    for name in pairs(track.dead) do dead[name] = true end
+    local moved, newlyOff = 0, false
     for name, square in pairs(raw) do
         if not dead[name] then
             if square == "off" then
-                if need and not wanted(name) then return nil end
-                kill(name)
+                if not track.off[name] then newlyOff = true end
             else
                 groups[square] = groups[square] or {}
                 table.insert(groups[square], name)
             end
         end
+        if square ~= MATCH_PIECES[name].home then moved = moved + 1 end
     end
+    if newlyOff and stableScans < 8 then return nil, "waiting for the animation" end
+
+    -- Without history, captures made earlier cannot be told apart, so only a fresh opening is accepted.
+    if not previous then
+        local clean = not newlyOff and moved <= 6
+        for _, names in pairs(groups) do if #names > 1 then clean = false end end
+        if not clean then return nil, "started in the middle of a match, the arrow will work from the next match" end
+    end
+
     for square, names in pairs(groups) do
         if #names > 1 then
-            -- The survivor is the one that just arrived, or the only one the tray does not list.
-            local survivor, count = nil, 0
-            for _, name in ipairs(names) do
-                if previous and previous[name] and previous[name] ~= square then survivor, count = name, count + 1 end
-            end
-            if count ~= 1 then
-                survivor, count = nil, 0
-                for _, name in ipairs(names) do
-                    if need and not wanted(name) then survivor, count = name, count + 1 end
+            local arrived = {}
+            for _, name in ipairs(names) do if previous[name] ~= square then arrived[#arrived + 1] = name end end
+            if #arrived > 1 and lastMover then
+                -- Capture and recapture between two scans: the piece that moved last is the one standing.
+                local latest = {}
+                for _, name in ipairs(arrived) do
+                    if string.sub(name, 4, 4) == lastMover then latest[#latest + 1] = name end
                 end
+                arrived = latest
             end
-            if count ~= 1 then return nil end
-            for _, name in ipairs(names) do if name ~= survivor then kill(name) end end
+            if #arrived ~= 1 then return nil, "two pieces on " .. square end
+            for _, name in ipairs(names) do if name ~= arrived[1] then dead[name] = true end end
         end
     end
     if previous then
         -- En passant: a pawn changed file and landed on an empty square.
         for name, square in pairs(raw) do
             local before = previous[name]
-            if not dead[name] and before and before ~= square and string.sub(currentCode(name), 2, 2) == "p"
-                and fileOf(before) ~= fileOf(square) and #groups[square] == 1 then
-                local enemy = string.sub(currentCode(name), 1, 1) == "w" and "bp" or "wp"
+            if not dead[name] and square ~= "off" and before and before ~= square
+                and string.sub(currentCode(name), 2, 2) == "p" and fileOf(before) ~= fileOf(square) and #groups[square] == 1 then
+                local enemy = string.sub(name, 4, 4) == "w" and "bp" or "wp"
                 for _, victim in ipairs(groups[squareName(fileOf(square), rankOf(before))] or {}) do
-                    if currentCode(victim) == enemy then kill(victim) end
+                    if currentCode(victim) == enemy then dead[victim] = true end
                 end
             end
         end
     end
-    if need then
-        for code, total in pairs(need) do
-            local missing = total - (deadCount[code] or 0)
-            if missing > 0 then
-                local candidates = {}
-                for name in pairs(raw) do
-                    if not dead[name] and currentCode(name) == code then candidates[#candidates + 1] = name end
-                end
-                if #candidates ~= missing then return nil end
-                for _, name in ipairs(candidates) do kill(name) end
-            end
+
+    local living, lead, promoted = {}, 0, false
+    for name, square in pairs(raw) do
+        if square ~= "off" and not dead[name] then
+            living[name] = square
+            local color, kind = string.sub(name, 4, 4), string.sub(currentCode(name), 2, 2)
+            if track.promoted[name] or (kind == "p" and rankOf(square) == (color == "w" and 8 or 1)) then promoted = true end
+            lead = lead + PIECE_VALUES[kind] * (color == "w" and 1 or -1)
         end
     end
-    return dead
+    local label = readLead()
+    if label and not promoted and label ~= lead then return nil, "material does not match the game's counter" end
+    return living, nil, dead
 end
 
 local function noteChanges(squares)
@@ -301,7 +294,7 @@ local function noteChanges(squares)
 end
 
 -- Returns square -> code, or nil and a reason
-local function updateBoard(raw)
+local function updateBoard(raw, lastMover, stableScans)
     local fresh = true
     for name, square in pairs(raw) do if square ~= MATCH_PIECES[name].home then fresh = false break end end
     if fresh then resetTracking() end
@@ -315,10 +308,10 @@ local function updateBoard(raw)
             end
         end
     else
-        local dead = findDead(raw)
-        if not dead then return nil, "can't tell which pieces were captured, run it before the match starts" end
-        track.dead = dead
-        for name, square in pairs(raw) do if not dead[name] then squares[name] = square end end
+        local living, reason, dead = findLiving(raw, lastMover, stableScans)
+        if not living then return nil, reason end
+        squares, track.dead, track.off = living, dead, {}
+        for name, square in pairs(raw) do if square == "off" then track.off[name] = true end end
     end
     if not sameMap(squares, track.squares) then noteChanges(squares) end
 
@@ -445,7 +438,7 @@ local function step()
     end
     local turn = readTurn()
     logOnce("Board found. Turn: " .. (turn == "unknown" and "not readable, always showing your best move" or "readable")
-        .. ". Hidden flag: " .. (visibleWorks() and "readable" or "not readable, using the captured tray"))
+        .. ". Hidden flag: " .. (visibleWorks() and "readable" or "not readable, following captures instead"))
     if turn == "none" then
         shown = nil
         return
@@ -457,7 +450,10 @@ local function step()
     if sameMap(raw, lastRaw) then stable = stable + 1 else lastRaw, stable = raw, 1 end
     if stable < STABLE_SCANS then return end
 
-    local board, reason = updateBoard(raw)
+    local side = geometry.flipped and "b" or "w"
+    local other = side == "w" and "b" or "w"
+    local lastMover = turn == "mine" and other or turn == "theirs" and side or nil
+    local board, reason = updateBoard(raw, lastMover, stable)
     if not board then
         shown = nil
         if stable > 25 then logOnce("No arrow: " .. reason) end
@@ -468,7 +464,6 @@ local function step()
         return
     end
 
-    local side = geometry.flipped and "b" or "w"
     local fen = buildFen(board, side)
     if shown and shown.fen == fen then return end
     if fen == failedFen and tick() < retryAt then return end

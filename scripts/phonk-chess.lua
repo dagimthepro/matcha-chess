@@ -6,6 +6,7 @@
     Attributes and Visible are used only when Matcha returns believable values for them.
 ]]
 
+local VERSION = 3
 local STRENGTH = "high"                          -- "low", "medium" or "high"
 local ARROW_COLOR = Color3.fromRGB(40, 220, 80)
 local ARROW_THICKNESS = 5
@@ -490,7 +491,7 @@ _G.PhonkChessStop = function()
     pcall(function() head:Remove() end)
 end
 
-print("[Phonk Chess] Loaded")
+print("[Phonk Chess] Loaded, version " .. VERSION)
 task.spawn(function()
     while alive do
         local ok, problem = pcall(step)

@@ -18,23 +18,20 @@ Run `loader.lua` in Matcha, or run a script from `scripts/` directly. The loader
 
 ## Phonk Chess
 
-| Key | Action |
-|---|---|
-| F3 | Auto-move on or off (off by default) |
-| F4 | Delay before auto-moves on or off |
+Draws one green arrow for the best move on your turn. There are no keybinds, no menu and no auto-move.
 
-Green arrow: best move. Blue arrow: second best move. Yellow arrow: premove idea on the opponent's turn.
+Start the script before the match. If Matcha can't read which pieces are hidden, a script started in the middle of a match may not know which pieces were already captured, and it then waits for the next match instead of guessing.
 
-Strength, style, engine, target Elo, openings, delays, auto-queue and overlay offset are in the **Phonk Chess** tab of the Matcha menu.
+The game does not rename a promoted pawn, so a promoted piece is assumed to be a queen.
 
-Start the script before the match when possible. The game does not rename a promoted pawn, so an opponent's promotion is assumed to be a queen.
+Strength, color, thickness and offset are at the top of `scripts/phonk-chess.lua`.
 
 ### Game data
 
-Measured on PlaceVersion 721 (2026-12-31). Everything is under `PlayerGui.ForkStudy`:
+Measured on PlaceVersion 721 (2026-12-31), under `PlayerGui.ForkStudy.Backdrop.Stage`:
 
-- `Backdrop.Stage.Board` holds tiles named `a1` to `h8` and piece images named `<home square>_<color><piece>`, for example `c7_bp`.
-- Attributes on `ForkStudy`: `PlayerSide` (`w` or `b`), `Ply`, `Turn` (`White` or `Black`), `MatchOver`, `ReviewPly`.
-- `BattleMenu.Sheet.Contents` holds the `Queen`, `Rook`, `Bishop` and `Knight` promotion buttons.
+- `Board` holds tiles named `a1` to `h8` and piece images named `<home square>_<color><piece>`, for example `c7_bp`. A hidden tutorial set uses the same naming and comes first.
+- `Heading` holds text labels with `Your move` or `Their move`.
+- `Match.w.Captured` and `Match.b.Captured` hold one child per captured piece, for example `bp`.
 
 Positions are sent to `rochess-gateway.vercel.app` for analysis.

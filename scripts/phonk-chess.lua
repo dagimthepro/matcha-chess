@@ -2,11 +2,12 @@
     Phonk Chess best move arrow for Matcha.
     Draws one arrow for the best move on your turn. No keybinds, no menu, no mouse input.
 
-    Everything needed is read from names, AbsolutePosition and TextLabel.Text.
-    Attributes and Visible are used only when Matcha returns believable values for them.
+    Matcha has no Visible property, so whether a piece is captured is read from memory. The offset is
+    found at runtime by comparing objects known to be shown with objects known to be hidden.
+    If memory_read is not allowed, captures are followed from the start of the match instead.
 ]]
 
-local VERSION = 3
+local VERSION = 4
 local STRENGTH = "high"                          -- "low", "medium" or "high"
 local ARROW_COLOR = Color3.fromRGB(40, 220, 80)
 local ARROW_THICKNESS = 5
@@ -77,22 +78,22 @@ local function refreshCache()
         cache = {at = -math.huge}
         return false
     end
-    local tiles, pieces, spare, pieceCount = {}, {}, nil, 0
+    local tiles, pieces, tutorial, pieceCount = {}, {}, {}, 0
     for _, object in ipairs(board:GetChildren()) do
         local name = tostring(object.Name)
         if string.match(name, "^[a-h][1-8]$") then
             tiles[name] = object
         elseif MATCH_PIECES[name] then
             -- The match set is created after the tutorial set, so the last one wins.
-            if pieces[name] then spare = pieces[name] else pieceCount = pieceCount + 1 end
+            if pieces[name] then tutorial[#tutorial + 1] = pieces[name] else pieceCount = pieceCount + 1 end
             pieces[name] = object
         elseif string.match(name, "^[a-h][1-8]_[wb][prnbqk]$") then
-            spare = object
+            tutorial[#tutorial + 1] = object
         end
     end
     local match = stage:FindFirstChild("Match")
     cache = {
-        at = tick(), gui = gui, backdrop = backdrop, board = board, tiles = tiles, pieces = pieces, spare = spare,
+        at = tick(), gui = gui, backdrop = backdrop, board = board, tiles = tiles, pieces = pieces, tutorial = tutorial,
         pieceCount = pieceCount, heading = stage:FindFirstChild("Heading"), match = match,
     }
     return true
@@ -104,9 +105,68 @@ local function readVisible(object)
     return nil
 end
 
--- Trusted only if a tile reads as shown and a tutorial piece reads as hidden.
-local function visibleWorks()
-    return cache.spare ~= nil and readVisible(cache.tiles.a1) == true and readVisible(cache.spare) == false
+local function readByte(address)
+    local ok, value = pcall(memory_read, "byte", address)
+    return ok and tonumber(value) or nil
+end
+
+local function addressOf(object)
+    local ok, address = pcall(function() return object.Address end)
+    return ok and type(address) == "number" and address > 0 and address or nil
+end
+
+local visibleOffset = nil
+
+-- Tiles and kings are always shown, the tutorial pieces are always hidden.
+local function referenceAddresses()
+    local shown, hidden = {}, {}
+    for _, tile in pairs(cache.tiles) do shown[#shown + 1] = addressOf(tile) end
+    for _, name in ipairs({"e1_wk", "e8_bk"}) do shown[#shown + 1] = addressOf(cache.pieces[name]) end
+    for _, object in ipairs(cache.tutorial) do hidden[#hidden + 1] = addressOf(object) end
+    return shown, hidden
+end
+
+local function offsetFits(offset, shown, hidden)
+    for _, address in ipairs(shown) do if readByte(address + offset) ~= 1 then return false end end
+    for _, address in ipairs(hidden) do if readByte(address + offset) ~= 0 then return false end end
+    return true
+end
+
+local function calibrateVisible()
+    if type(memory_read) ~= "function" then return nil end
+    local shown, hidden = referenceAddresses()
+    if #shown < 60 or #hidden < 8 or not readByte(shown[1]) then return nil end
+    if visibleOffset and offsetFits(visibleOffset, shown, hidden) then return visibleOffset end
+    local match = nil
+    for offset = 0, 0xFFF do
+        if offsetFits(offset, shown, hidden) then
+            if match then return nil end
+            match = offset
+        end
+    end
+    return match
+end
+
+-- Returns a function (piece name) -> shown, or nil when hidden pieces cannot be recognised
+local function visibilityReader()
+    if cache.reader == nil then
+        cache.reader, cache.readerName = false, "not readable, following captures instead"
+        if cache.tutorial[1] and readVisible(cache.tiles.a1) == true and readVisible(cache.tutorial[1]) == false then
+            cache.reader = function(name) return readVisible(cache.pieces[name]) ~= false end
+            cache.readerName = "readable"
+        else
+            visibleOffset = calibrateVisible()
+            if visibleOffset then
+                local addresses = {}
+                for name, object in pairs(cache.pieces) do addresses[name] = addressOf(object) end
+                cache.reader = function(name)
+                    return addresses[name] ~= nil and readByte(addresses[name] + visibleOffset) == 1
+                end
+                cache.readerName = string.format("read from memory at 0x%X", visibleOffset)
+            end
+        end
+    end
+    return cache.reader or nil
 end
 
 local function attribute(name)
@@ -301,9 +361,10 @@ local function updateBoard(raw, lastMover, stableScans)
     if fresh then resetTracking() end
 
     local squares = {}
-    if visibleWorks() then
+    local isShown = visibilityReader()
+    if isShown then
         for name, square in pairs(raw) do
-            if readVisible(cache.pieces[name]) ~= false then
+            if isShown(name) then
                 if square == "off" then return nil, "waiting for the animation" end
                 squares[name] = square
             end
@@ -438,8 +499,9 @@ local function step()
             .. (geometry and "ok" or "missing"))
     end
     local turn = readTurn()
+    visibilityReader()
     logOnce("Board found. Turn: " .. (turn == "unknown" and "not readable, always showing your best move" or "readable")
-        .. ". Hidden flag: " .. (visibleWorks() and "readable" or "not readable, following captures instead"))
+        .. ". Hidden flag: " .. cache.readerName)
     if turn == "none" then
         shown = nil
         return

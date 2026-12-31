@@ -20,7 +20,7 @@ Run `loader.lua` in Matcha, or run a script from `scripts/` directly. The loader
 
 Draws one green arrow for the best move on your turn. There are no keybinds, no menu and no auto-move.
 
-Start the script before the match. If Matcha can't read which pieces are hidden, a script started in the middle of a match can't know which pieces were already captured, so it waits for the next match instead of guessing.
+You can start it at any time, also in the middle of a match. Matcha can't read `Visible`, so the script finds out which pieces were captured with `memory_read`, which needs unsafe Luau to be allowed in Matcha. The memory offset is found at runtime. Without that permission the script still works, but only when it is started before the match.
 
 The game does not rename a promoted pawn, so a promoted piece is assumed to be a queen.
 
